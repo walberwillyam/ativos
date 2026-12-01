@@ -340,13 +340,13 @@ export default function App() {
       })
       .subscribe();
 
-    // Load initial pings and start local evaluation (Otimizado: apenas os últimos 200 pings mais recentes)
+    // Load initial pings and start local evaluation (Otimizado: apenas os últimos 1000 pings mais recentes)
     const startOfflineTracking = async () => {
       const { data } = await supabase
         .from('devices_health')
         .select('asset_id, last_ping')
         .order('last_ping', { ascending: false })
-        .limit(200);
+        .limit(1000);
 
       if (data) {
         const pings: Record<string, string> = {};

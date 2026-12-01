@@ -409,9 +409,10 @@ function Collect-And-Send-Telemetry {
         # Checa se o dispositivo ja existe na tabela de telemetria
         $encAssetId = [System.Uri]::EscapeDataString($AssetId)
         $dhCheckUrl = "$SupabaseUrl/rest/v1/devices_health?asset_id=eq.${encAssetId}&select=id,unit_id,custom_name&limit=1"
-        $dhExisting = Invoke-RestMethod -Uri $dhCheckUrl -Method Get -Headers $Headers -TimeoutSec 15
+        $dhRaw = Invoke-RestMethod -Uri $dhCheckUrl -Method Get -Headers $Headers -TimeoutSec 15
+        $dhExisting = @($dhRaw | Where-Object { $_ -ne $null })
 
-        if ($dhExisting -and $dhExisting.Count -gt 0) {
+        if ($dhExisting.Count -gt 0) {
             # Faz UPDATE
             $updatePayload = @{
                 cpu_usage      = $cpuUsage

@@ -133,7 +133,7 @@ pause
         .from('devices_health')
         .select('*')
         .order('last_ping', { ascending: false })
-        .limit(150);
+        .limit(1000);
 
       // Resiliência de leitura: se token autenticado sofrer restrição RLS, faz fallback com supabaseAnon
       if (error || !data || data.length === 0) {
@@ -141,7 +141,7 @@ pause
           .from('devices_health')
           .select('*')
           .order('last_ping', { ascending: false })
-          .limit(150);
+          .limit(1000);
         if (anonData && anonData.length > 0) {
           data = anonData;
           error = null;
