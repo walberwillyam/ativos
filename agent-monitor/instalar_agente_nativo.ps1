@@ -111,12 +111,72 @@ if ($PSCommandPath -and (Test-Path $SourceAgent)) {
     }
 }
 
+# Gera identificador unico e estavel para esta maquina (evita colisao entre PCs com mesmo nome como SERVIDOR ou PC)
+$MachineSuffix = ""
+try {
+    $mGuid = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Cryptography" -Name "MachineGuid" -ErrorAction SilentlyContinue).MachineGuid
+    if ($mGuid) {
+        $clean = ($mGuid -replace '[^a-zA-Z0-9]', '').ToUpper()
+        if ($clean.Length -ge 6) { $MachineSuffix = $clean.Substring(0, 6) }
+    }
+} catch {}
+if (-not $MachineSuffix) {
+    try {
+        $uuid = (Get-CimInstance Win32_ComputerSystemProduct -ErrorAction SilentlyContinue).UUID
+        if ($uuid) {
+            $clean = ($uuid -replace '[^a-zA-Z0-9]', '').ToUpper()
+            if ($clean.Length -ge 6) { $MachineSuffix = $clean.Substring(0, 6) }
+        }
+    } catch {}
+}
+if (-not $MachineSuffix) {
+    $MachineSuffix = [guid]::NewGuid().ToString("N").Substring(0, 6).ToUpper()
+}
+
+$UniqueAssetId = "$($env:COMPUTERNAME)-$MachineSuffix"
+$FinalAssetId = $UniqueAssetId
+$IdFile = Join-Path $InstallDir "agent-id.json"
+
+if (Test-Path $IdFile) {
+    try {
+        $idObj = Get-Content $IdFile -Raw | ConvertFrom-Json
+        if ($idObj.asset_id) {
+            $existingId = $idObj.asset_id
+            if ($existingId -ne $env:COMPUTERNAME) {
+                # Ja possui um ID unico (com sufixo)
+                $FinalAssetId = $existingId
+            } else {
+                # Verifica no Supabase se o hostname puro pertence a outra unidade (colisao)
+                $isCollision = $false
+                try {
+                    $chkHeaders = @{ "apikey" = $SupabaseKey; "Authorization" = "Bearer $SupabaseKey" }
+                    $encId = [System.Uri]::EscapeDataString($existingId)
+                    $chkUrl = "$SupabaseUrl/rest/v1/assets?id=eq.${encId}&select=unit"
+                    $chkResp = Invoke-RestMethod -Uri $chkUrl -Headers $chkHeaders -TimeoutSec 10
+                    $chkList = @($chkResp | Where-Object { $_ -ne $null })
+                    if ($chkList.Count -gt 0 -and $chkList[0].unit -and $UnitName -ne "UNKNOWN_UNIT" -and $chkList[0].unit -ne $UnitName) {
+                        $isCollision = $true
+                    }
+                } catch {}
+                if (-not $isCollision) {
+                    $FinalAssetId = $existingId
+                }
+            }
+        }
+    } catch {}
+}
+
+# Persiste o ID unico em agent-id.json e no .env
+try {
+    @{ asset_id = $FinalAssetId } | ConvertTo-Json | Set-Content -Path $IdFile -Encoding UTF8
+} catch {}
+
 # Cria o arquivo .env fixo em C:\AtivosApoio
 $EnvContent = @"
 SUPABASE_URL="$SupabaseUrl"
 SUPABASE_ANON_KEY="$SupabaseKey"
 UNIT_ID="$UnitName"
-ASSET_ID="$env:COMPUTERNAME"
+ASSET_ID="$FinalAssetId"
 "@
 Set-Content -Path (Join-Path $InstallDir ".env") -Value $EnvContent -Encoding UTF8
 
@@ -158,7 +218,7 @@ Write-Host "==========================================================" -Foregro
 Write-Host "           INSTALACAO CONCLUIDA COM SUCESSO!              " -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Green
 Write-Host ""
-Write-Host "  [OK] Maquina: $env:COMPUTERNAME" -ForegroundColor White
+Write-Host "  [OK] Maquina: $FinalAssetId ($env:COMPUTERNAME)" -ForegroundColor White
 Write-Host "  [OK] Unidade: $UnitName" -ForegroundColor White
 Write-Host "  [OK] Pasta:   $InstallDir" -ForegroundColor White
 Write-Host "  [OK] Frequencia: Pings a cada 3 minutos (100% invisivel)" -ForegroundColor White

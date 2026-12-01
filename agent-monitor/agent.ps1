@@ -52,7 +52,18 @@ if (-not $AssetId) {
         } catch {}
     }
     if (-not $AssetId) {
-        $AssetId = $env:COMPUTERNAME
+        $mSuffix = ""
+        try {
+            $mGuid = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Cryptography" -Name "MachineGuid" -ErrorAction SilentlyContinue).MachineGuid
+            if ($mGuid) {
+                $clean = ($mGuid -replace '[^a-zA-Z0-9]', '').ToUpper()
+                if ($clean.Length -ge 6) { $mSuffix = $clean.Substring(0, 6) }
+            }
+        } catch {}
+        if (-not $mSuffix) {
+            $mSuffix = [guid]::NewGuid().ToString("N").Substring(0, 6).ToUpper()
+        }
+        $AssetId = "$($env:COMPUTERNAME)-$mSuffix"
         try {
             @{ asset_id = $AssetId } | ConvertTo-Json | Set-Content $IdFile -Encoding UTF8
         } catch {}
