@@ -559,6 +559,49 @@ export default function App() {
     });
   };
 
+  // Delete an existing unit with dual-layer fallback and immediate cache sync
+  const handleDeleteUnit = async (unitId: string) => {
+    const targetUnit = units.find(u => u.id === unitId);
+    const previousUnits = units;
+
+    setUnits(prev => {
+      const updated = prev.filter(u => u.id !== unitId);
+      try { localStorage.setItem('ativos_cached_units', JSON.stringify(updated)); } catch (e) {}
+      return updated;
+    });
+
+    let deleteError: any = null;
+    try {
+      const { error } = await supabase.from('units').delete().eq('id', unitId);
+      if (error) {
+        const anonRes = await supabaseAnon.from('units').delete().eq('id', unitId);
+        if (anonRes.error) deleteError = anonRes.error;
+      }
+    } catch (err) {
+      try {
+        const anonRes = await supabaseAnon.from('units').delete().eq('id', unitId);
+        if (anonRes.error) deleteError = anonRes.error;
+      } catch (anonErr) {
+        deleteError = anonErr;
+      }
+    }
+
+    if (deleteError) {
+      setUnits(previousUnits);
+      try { localStorage.setItem('ativos_cached_units', JSON.stringify(previousUnits)); } catch (e) {}
+      throw new Error(deleteError.message || 'Erro ao excluir unidade no banco de dados.');
+    }
+
+    handleAddLiveActivity({
+      type: "update",
+      title: "Unidade Excluída",
+      details: `A unidade "${targetUnit?.name || unitId}" foi removida do sistema.`,
+      by: userProfile?.full_name || "Gestor de TI",
+      icon: "trash",
+      badgeColor: "bg-rose-600"
+    });
+  };
+
   // Helper routine to append new activities dynamically
   const handleAddLiveActivity = (newAct: {
     type: string;
@@ -1670,6 +1713,7 @@ export default function App() {
               onAddUnit={handleAddUnit}
               onUpdateUnitPartitions={handleUpdateUnitPartitions}
               onUpdateUnit={handleUpdateUnit}
+              onDeleteUnit={handleDeleteUnit}
               onUpdateAsset={handleUpdateAsset}
             />
           )}

@@ -18,7 +18,8 @@ import {
   User,
   X,
   Settings,
-  Copy
+  Copy,
+  Trash2
 } from 'lucide-react';
 import { Asset, AssetStatus } from '../types';
 
@@ -45,16 +46,18 @@ interface ActiveMapViewProps {
   onAddUnit: (newUnit: Unit) => void;
   onUpdateUnitPartitions: (unitId: string, updatedPartitions: Partition[]) => void;
   onUpdateUnit?: (updatedUnit: Unit) => void;
+  onDeleteUnit?: (unitId: string) => Promise<void> | void;
   onUpdateAsset?: (updatedAsset: Asset) => void;
 }
 
-export default function ActiveMapView({ assets, onSelectAsset, units, onAddUnit, onUpdateUnitPartitions, onUpdateUnit, onUpdateAsset }: ActiveMapViewProps) {
+export default function ActiveMapView({ assets, onSelectAsset, units, onAddUnit, onUpdateUnitPartitions, onUpdateUnit, onDeleteUnit, onUpdateAsset }: ActiveMapViewProps) {
   const [activeFloor, setActiveFloor] = useState<string>('office');
   const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
   const [highlightedAssetId, setHighlightedAssetId] = useState<string | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState<string>("unit-sp");
   const [isNewUnitOpen, setIsNewUnitOpen] = useState(false);
   const [isEditUnitOpen, setIsEditUnitOpen] = useState(false);
+  const [isDeletingUnit, setIsDeletingUnit] = useState(false);
   const [isLegendOpen, setIsLegendOpen] = useState(true);
 
   // Partition management states
@@ -750,20 +753,53 @@ export default function ActiveMapView({ assets, onSelectAsset, units, onAddUnit,
                 />
               </div>
 
-              <div className="pt-4 flex justify-end gap-2 text-xs font-bold border-t border-slate-100">
-                <button 
-                  type="button"
-                  onClick={() => setIsEditUnitOpen(false)}
-                  className="px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300"
-                >
-                  Cancelar
-                </button>
-                <button 
-                  type="submit"
-                  className="bg-indigo-700 hover:bg-indigo-800 text-white px-5 py-2 rounded-xl shadow"
-                >
-                  Salvar Alterações
-                </button>
+              <div className="pt-4 flex items-center justify-between gap-2 text-xs font-bold border-t border-slate-100 dark:border-slate-800">
+                {onDeleteUnit ? (
+                  <button
+                    type="button"
+                    disabled={isDeletingUnit || units.length <= 1}
+                    onClick={async () => {
+                      if (!editUnitForm.id) return;
+                      const linkedCount = assets.filter(a => a.unit === editUnitForm.name || a.unit === editUnitForm.id).length;
+                      const confirmMsg = linkedCount > 0
+                        ? `Existem ${linkedCount} ativo(s) vinculados à unidade "${editUnitForm.name}".\n\nTem certeza que deseja excluir esta unidade? Esta ação não pode ser desfeita.`
+                        : `Tem certeza que deseja excluir a unidade "${editUnitForm.name}"?\n\nEsta ação não pode ser desfeita.`;
+                      if (!window.confirm(confirmMsg)) return;
+                      setIsDeletingUnit(true);
+                      try {
+                        await onDeleteUnit(editUnitForm.id);
+                        const remaining = units.filter(u => u.id !== editUnitForm.id);
+                        if (remaining[0]) setSelectedUnitId(remaining[0].id);
+                        setIsEditUnitOpen(false);
+                      } catch (err: any) {
+                        alert(err?.message || 'Não foi possível excluir a unidade.');
+                      } finally {
+                        setIsDeletingUnit(false);
+                      }
+                    }}
+                    title={units.length <= 1 ? 'Não é possível excluir a única unidade do sistema' : 'Excluir esta unidade'}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 rounded-xl transition disabled:opacity-40 cursor-pointer"
+                  >
+                    <Trash2 size={14} />
+                    <span>{isDeletingUnit ? 'Excluindo...' : 'Excluir Unidade'}</span>
+                  </button>
+                ) : <div />}
+
+                <div className="flex gap-2">
+                  <button 
+                    type="button"
+                    onClick={() => setIsEditUnitOpen(false)}
+                    className="px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-300"
+                  >
+                    Cancelar
+                  </button>
+                  <button 
+                    type="submit"
+                    className="bg-indigo-700 hover:bg-indigo-800 text-white px-5 py-2 rounded-xl shadow"
+                  >
+                    Salvar Alterações
+                  </button>
+                </div>
               </div>
             </form>
           </div>
