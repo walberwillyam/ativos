@@ -22,7 +22,7 @@ $ScriptDir = if ($MyInvocation.MyCommand.Path) { Split-Path -Parent $MyInvocatio
 # Carregar variaveis de .env se nao passadas por parametro
 $EnvFile = Join-Path $ScriptDir ".env"
 if (Test-Path $EnvFile) {
-    Get-Content $EnvFile | ForEach-Object {
+    Get-Content $EnvFile -Encoding UTF8 | ForEach-Object {
         $line = $_.Trim()
         if ($line -and -not $line.StartsWith("#") -and $line.Contains("=")) {
             $parts = $line.Split("=", 2)
@@ -77,7 +77,7 @@ if (-not $UnitName -or $UnitName -eq "UNKNOWN_UNIT") {
 $Headers = @{
     "apikey"        = $SupabaseKey
     "Authorization" = "Bearer $SupabaseKey"
-    "Content-Type"  = "application/json"
+    "Content-Type"  = "application/json; charset=utf-8"
     "Prefer"        = "return=representation"
 }
 
@@ -86,8 +86,21 @@ $Headers = @{
 $WriteHeaders = @{
     "apikey"        = $SupabaseKey
     "Authorization" = "Bearer $SupabaseKey"
-    "Content-Type"  = "application/json"
+    "Content-Type"  = "application/json; charset=utf-8"
     "Prefer"        = "return=minimal"
+}
+
+# Helper de escrita UTF-8 estrito: PowerShell 5.1 envia strings como ISO-8859-1 por padrao,
+# causando erro 400 no Supabase quando ha acentos (ex: "Parceirao" com til).
+function Invoke-SupabaseWrite {
+    param(
+        [string]$Uri,
+        [string]$Method,
+        [string]$JsonBody,
+        [int]$TimeoutSec = 15
+    )
+    $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($JsonBody)
+    Invoke-RestMethod -Uri $Uri -Method $Method -Headers $WriteHeaders -Body $bodyBytes -TimeoutSec $TimeoutSec | Out-Null
 }
 
 # Lista de chaves genericas de ativacao KMS / Setup padrao do Windows
@@ -301,7 +314,7 @@ function Collect-And-Send-Telemetry {
                 $encAssetId = [System.Uri]::EscapeDataString($AssetId)
                 $updateAssetUrl = "$SupabaseUrl/rest/v1/assets?id=eq.${encAssetId}"
                 $updateAssetJson = $assetUpdatePayload | ConvertTo-Json -Depth 5
-                Invoke-RestMethod -Uri $updateAssetUrl -Method Patch -Headers $WriteHeaders -Body $updateAssetJson -TimeoutSec 15 | Out-Null
+                Invoke-SupabaseWrite -Uri $updateAssetUrl -Method "Patch" -JsonBody $updateAssetJson -TimeoutSec 15
             } catch {
                 Write-Warning "Aviso ao atualizar ativo no inventario: $($_.Exception.Message)"
             }
@@ -341,7 +354,7 @@ function Collect-And-Send-Telemetry {
                 }
                 $insertAssetUrl = "$SupabaseUrl/rest/v1/assets"
                 $insertAssetJson = $newAsset | ConvertTo-Json -Depth 5
-                Invoke-RestMethod -Uri $insertAssetUrl -Method Post -Headers $WriteHeaders -Body $insertAssetJson -TimeoutSec 15 | Out-Null
+                Invoke-SupabaseWrite -Uri $insertAssetUrl -Method "Post" -JsonBody $insertAssetJson -TimeoutSec 15
                 Write-Host "[OK] Ativo $AssetId cadastrado com sucesso no Inventario de Ativos!" -ForegroundColor Green
             } catch {
                 Write-Warning "Aviso ao registrar ativo no inventario: $($_.Exception.Message)"
@@ -360,7 +373,7 @@ function Collect-And-Send-Telemetry {
                 # Desvincula qualquer outra chave que estava neste ativo (garantia 1-para-1)
                 $unlinkUrl = "$SupabaseUrl/rest/v1/os_licenses?asset_id=eq.${encAssetId}&product_key=neq.${encKey}"
                 $unlinkBody = @{ asset_id = $null } | ConvertTo-Json
-                Invoke-RestMethod -Uri $unlinkUrl -Method Patch -Headers $WriteHeaders -Body $unlinkBody -TimeoutSec 10 | Out-Null
+                Invoke-SupabaseWrite -Uri $unlinkUrl -Method "Patch" -JsonBody $unlinkBody -TimeoutSec 10
 
                 # Verifica se a chave ja existe no catalogo
                 $licUrl = "$SupabaseUrl/rest/v1/os_licenses?product_key=eq.${encKey}&select=id,asset_id"
@@ -373,7 +386,7 @@ function Collect-And-Send-Telemetry {
                         # Atualiza o vinculo para apontar para este ativo
                         $updateLicUrl = "$SupabaseUrl/rest/v1/os_licenses?id=eq.$($existingLic.id)"
                         $updateLicBody = @{ asset_id = $AssetId } | ConvertTo-Json
-                        Invoke-RestMethod -Uri $updateLicUrl -Method Patch -Headers $WriteHeaders -Body $updateLicBody -TimeoutSec 10 | Out-Null
+                        Invoke-SupabaseWrite -Uri $updateLicUrl -Method "Patch" -JsonBody $updateLicBody -TimeoutSec 10
                         Write-Host "[OK] Licenca do Windows vinculada a $AssetId com sucesso." -ForegroundColor Green
                     } else {
                         Write-Host "[OK] Licenca do Windows ja esta corretamente vinculada a $AssetId." -ForegroundColor Green
@@ -383,12 +396,12 @@ function Collect-And-Send-Telemetry {
                     try {
                         $insertLicUrl = "$SupabaseUrl/rest/v1/os_licenses"
                         $insertLicBody = @{ product_key = $productKey; asset_id = $AssetId } | ConvertTo-Json
-                        Invoke-RestMethod -Uri $insertLicUrl -Method Post -Headers $WriteHeaders -Body $insertLicBody -TimeoutSec 10 | Out-Null
+                        Invoke-SupabaseWrite -Uri $insertLicUrl -Method "Post" -JsonBody $insertLicBody -TimeoutSec 10
                         Write-Host "[OK] Nova licenca $productKey registrada e vinculada a $AssetId." -ForegroundColor Green
                     } catch {
                         $patchLicUrl = "$SupabaseUrl/rest/v1/os_licenses?product_key=eq.${encKey}"
                         $patchLicBody = @{ asset_id = $AssetId } | ConvertTo-Json
-                        Invoke-RestMethod -Uri $patchLicUrl -Method Patch -Headers $WriteHeaders -Body $patchLicBody -TimeoutSec 10 | Out-Null
+                        Invoke-SupabaseWrite -Uri $patchLicUrl -Method "Patch" -JsonBody $patchLicBody -TimeoutSec 10
                         Write-Host "[OK] Licenca $productKey atualizada para $AssetId (conflito resolvido)." -ForegroundColor Green
                     }
                 }
@@ -445,13 +458,13 @@ function Collect-And-Send-Telemetry {
 
             $dhUpdateUrl = "$SupabaseUrl/rest/v1/devices_health?asset_id=eq.${encAssetId}"
             $dhUpdateJson = $updatePayload | ConvertTo-Json
-            Invoke-RestMethod -Uri $dhUpdateUrl -Method Patch -Headers $WriteHeaders -Body $dhUpdateJson -TimeoutSec 15 | Out-Null
+            Invoke-SupabaseWrite -Uri $dhUpdateUrl -Method "Patch" -JsonBody $dhUpdateJson -TimeoutSec 15
             Write-Host "[OK] Ping de telemetria enviado com sucesso (UPDATE)! CPU: $cpuUsage%, RAM: $([math]::Round($ramUsedBytes/1GB, 1))/$([math]::Round($ramTotalBytes/1GB, 1))GB" -ForegroundColor Green
         } else {
             # Faz INSERT
             $dhInsertUrl = "$SupabaseUrl/rest/v1/devices_health"
-            $dhInsertJson = @($healthPayload) | ConvertTo-Json
-            Invoke-RestMethod -Uri $dhInsertUrl -Method Post -Headers $WriteHeaders -Body $dhInsertJson -TimeoutSec 15 | Out-Null
+            $dhInsertJson = $healthPayload | ConvertTo-Json
+            Invoke-SupabaseWrite -Uri $dhInsertUrl -Method "Post" -JsonBody $dhInsertJson -TimeoutSec 15
             Write-Host "[OK] Novo ativo registrado na telemetria (INSERT)! Unidade: $resolvedUnit" -ForegroundColor Green
         }
 
