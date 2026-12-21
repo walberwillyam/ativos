@@ -45,6 +45,7 @@ import ConferenteView from './components/ConferenteView';
 import OsLicensesView from './components/OsLicensesView';
 import PublicSignView from './components/PublicSignView';
 import ForcePasswordChangeView from './components/ForcePasswordChangeView';
+import PresentationModal, { tryOpenHtmlReportWindow } from './components/PresentationModal';
 import { supabase, supabaseAnon, logout, sanitizeAssetForDb, sanitizeUnitForDb } from './lib/supabaseClient';
 
 import { INITIAL_NOTIFICATIONS } from './data/initialData';
@@ -84,6 +85,7 @@ export default function App() {
     }
   });
   const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
+  const [presentationHtml, setPresentationHtml] = useState<string | null>(null);
 
   // Auth State
   const [session, setSession] = useState<any>(null);
@@ -1436,12 +1438,8 @@ export default function App() {
 </html>
     `;
 
-    const reportWindow = window.open("", "_blank");
-    if (reportWindow) {
-      reportWindow.document.write(htmlContent);
-      reportWindow.document.close();
-    } else {
-      alert("O bloqueador de pop-ups impediu a abertura do relatório. Por favor, permita pop-ups para este site.");
+    if (!tryOpenHtmlReportWindow(htmlContent)) {
+      setPresentationHtml(htmlContent);
     }
   };
 
@@ -1771,6 +1769,11 @@ export default function App() {
           {activeScreen === 'users' && userProfile?.role === 'admin' && <UserManagementView units={units} />}
         </main>
       </div>
+
+      <PresentationModal
+        htmlContent={presentationHtml}
+        onClose={() => setPresentationHtml(null)}
+      />
     </div>
   );
 }

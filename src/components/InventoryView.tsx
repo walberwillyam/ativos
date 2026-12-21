@@ -38,6 +38,7 @@ import { Asset, AssetStatus, ActiveScreen, Category } from '../types';
 import { supabase, supabaseAnon, sanitizeAssetForDb } from '../lib/supabaseClient';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import BarcodeLookupModal from './BarcodeLookupModal';
+import PresentationModal, { tryOpenHtmlReportWindow } from './PresentationModal';
 
 interface InventoryViewProps {
   assets: Asset[];
@@ -64,6 +65,7 @@ interface InventoryViewProps {
 }
 
 export default function InventoryView({ assets, setAssets, onSelectAsset, onAddActivity, units, categories = [] }: InventoryViewProps) {
+  const [presentationHtml, setPresentationHtml] = useState<string | null>(null);
   const handleExportCSV = () => {
     if (assets.length === 0) {
       alert("Nenhum ativo disponível para exportação.");
@@ -772,12 +774,8 @@ export default function InventoryView({ assets, setAssets, onSelectAsset, onAddA
 </html>
     `;
 
-    const reportWindow = window.open("", "_blank");
-    if (reportWindow) {
-      reportWindow.document.write(htmlContent);
-      reportWindow.document.close();
-    } else {
-      alert("O bloqueador de pop-ups impediu a abertura do relatório. Por favor, permita pop-ups para este site.");
+    if (!tryOpenHtmlReportWindow(htmlContent)) {
+      setPresentationHtml(htmlContent);
     }
   };
 
@@ -2539,6 +2537,11 @@ export default function InventoryView({ assets, setAssets, onSelectAsset, onAddA
         assets={assets}
         onSelectAsset={onSelectAsset}
         onOpenNewAssetWithPatrimonio={handleOpenNewAssetWithPatrimonio}
+      />
+
+      <PresentationModal
+        htmlContent={presentationHtml}
+        onClose={() => setPresentationHtml(null)}
       />
     </div>
   );
