@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { supabase } from '../lib/supabaseClient';
+import { supabase, supabaseAnon } from '../lib/supabaseClient';
 import { CheckCircle2, Eraser, PenTool, ShieldCheck, Laptop, Send } from 'lucide-react';
 
 interface PublicSignViewProps {
@@ -8,6 +8,7 @@ interface PublicSignViewProps {
 
 export default function PublicSignView({ sessionId }: PublicSignViewProps) {
   const [params, setParams] = useState<{
+    assetId: string;
     assetName: string;
     category: string;
     marca: string;
@@ -19,6 +20,7 @@ export default function PublicSignView({ sessionId }: PublicSignViewProps) {
     type: 'entrega' | 'devolucao';
     obs?: string;
   }>({
+    assetId: '',
     assetName: 'Ativo Patrimonial',
     category: 'Geral',
     marca: '',
@@ -44,6 +46,7 @@ export default function PublicSignView({ sessionId }: PublicSignViewProps) {
   useEffect(() => {
     const searchParams = new URLSearchParams(window.location.search);
     setParams({
+      assetId: searchParams.get('assetId') || '',
       assetName: searchParams.get('asset') || 'Ativo Patrimonial',
       category: searchParams.get('cat') || 'Equipamento',
       marca: searchParams.get('marca') || '',
@@ -142,17 +145,57 @@ export default function PublicSignView({ sessionId }: PublicSignViewProps) {
 
     try {
       setSubmitting(true);
+      const signedAt = new Date().toISOString();
+
+      // 1. Persiste a assinatura no banco (specifications.pending_signature) para que funcione
+      // mesmo se o técnico fechou o modal, saiu da tela ou atualizou a página.
+      if (params.assetId) {
+        try {
+          let assetRow: any = null;
+          const { data } = await supabaseAnon.from('assets').select('specifications').eq('id', params.assetId).maybeSingle();
+          if (data) assetRow = data;
+          else {
+            const resAuth = await supabase.from('assets').select('specifications').eq('id', params.assetId).maybeSingle();
+            if (resAuth.data) assetRow = resAuth.data;
+          }
+
+          if (assetRow) {
+            const currentSpecs = assetRow.specifications || {};
+            const existingPending = currentSpecs.pending_signature || {};
+            const updatedSpecs = {
+              ...currentSpecs,
+              pending_signature: {
+                ...existingPending,
+                sessionId,
+                status: 'signed',
+                recipSig: signatureData,
+                signedAt
+              }
+            };
+            const { error: updErr } = await supabaseAnon.from('assets').update({ specifications: updatedSpecs }).eq('id', params.assetId);
+            if (updErr) {
+              await supabase.from('assets').update({ specifications: updatedSpecs }).eq('id', params.assetId);
+            }
+          }
+        } catch (dbErr) {
+          console.warn('Aviso ao persistir assinatura pendente no banco:', dbErr);
+        }
+      }
+
+      // 2. Envia também via Broadcast em tempo real para entrega instantânea caso a tela esteja aberta
       const channel = supabase.channel(`term_sign_${sessionId}`);
+      let sent = false;
       
       channel.subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
+        if (status === 'SUBSCRIBED' && !sent) {
+          sent = true;
           await channel.send({
             type: 'broadcast',
             event: 'sign',
             payload: {
               signature: signatureData,
               sessionId,
-              signedAt: new Date().toISOString()
+              signedAt
             }
           });
           setIsSuccess(true);
@@ -162,17 +205,22 @@ export default function PublicSignView({ sessionId }: PublicSignViewProps) {
 
       // Fallback timeout in case subscription takes long
       setTimeout(async () => {
-        await channel.send({
-          type: 'broadcast',
-          event: 'sign',
-          payload: {
-            signature: signatureData,
-            sessionId,
-            signedAt: new Date().toISOString()
-          }
-        });
-        setIsSuccess(true);
-        setSubmitting(false);
+        if (!sent) {
+          sent = true;
+          try {
+            await channel.send({
+              type: 'broadcast',
+              event: 'sign',
+              payload: {
+                signature: signatureData,
+                sessionId,
+                signedAt
+              }
+            });
+          } catch {}
+          setIsSuccess(true);
+          setSubmitting(false);
+        }
       }, 1500);
 
     } catch (err) {

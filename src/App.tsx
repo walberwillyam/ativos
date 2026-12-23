@@ -317,6 +317,21 @@ export default function App() {
           const newAsset = payload.new as Asset;
           setAssets(prev => prev.map(a => a.id === newAsset.id ? newAsset : a));
 
+          const pendingSig = (newAsset as any).specifications?.pending_signature;
+          if (pendingSig && pendingSig.status === 'signed' && pendingSig.sessionId) {
+            setNotifications(prev => {
+              const notifId = `sign-${pendingSig.sessionId}`;
+              if (prev.some(n => n.id === notifId)) return prev;
+              return [{
+                id: notifId,
+                title: "Assinatura Recebida",
+                description: `${pendingSig.recipName || 'Colaborador'} assinou o termo de ${newAsset.name || newAsset.id}.`,
+                time: "Agora mesmo",
+                read: false
+              }, ...prev];
+            });
+          }
+
           if (newAsset.history && Array.isArray(newAsset.history) && newAsset.history.length > 0) {
             const latestStep = newAsset.history[0];
             if (latestStep.title === "Alteração de Hardware Detectada (Agente)") {

@@ -622,11 +622,47 @@ const HandoverForm = ({
   const [observation, setObservation] = useState('');
 
   const { marca, modelo } = getAssetBrandModel(asset);
+  const pendingSig = asset.specifications?.pending_signature;
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
-  const [signUrl, setSignUrl] = useState<string>('');
-  const [signSessionId, setSignSessionId] = useState<string>('');
+  const [signUrl, setSignUrl] = useState<string>(() => pendingSig?.signUrl || '');
+  const [signSessionId, setSignSessionId] = useState<string>(() => pendingSig?.sessionId || '');
   const [isCopied, setIsCopied] = useState(false);
+
+  // Restaura assinatura pendente ou já recebida do banco quando o técnico volta ao ativo
+  useEffect(() => {
+    const pending = asset.specifications?.pending_signature;
+    if (!pending) return;
+
+    if (pending.sessionId && !signSessionId) {
+      setSignSessionId(pending.sessionId);
+    }
+    if (pending.signUrl && !signUrl) {
+      setSignUrl(pending.signUrl);
+      QRCode.toDataURL(pending.signUrl, {
+        width: 260,
+        margin: 2,
+        color: { dark: '#0f172a', light: '#ffffff' }
+      }, (err, dataUrl) => {
+        if (!err && dataUrl) setQrCodeDataUrl(dataUrl);
+      });
+    }
+    if (pending.recipName && !recipName) {
+      setRecipName(pending.recipName);
+    }
+    if (pending.termType) {
+      setTermType(pending.termType);
+    }
+    if (pending.observation && !observation) {
+      setObservation(pending.observation);
+    }
+    if (pending.techSig && !techSig) {
+      setTechSig(pending.techSig);
+    }
+    if (pending.status === 'signed' && pending.recipSig && !recipSig) {
+      setRecipSig(pending.recipSig);
+    }
+  }, [asset.id, asset.specifications?.pending_signature]);
 
   const handleOpenQrModal = () => {
     if (!recipName.trim()) {
@@ -641,6 +677,7 @@ const HandoverForm = ({
     const path = window.location.pathname;
     const searchParams = new URLSearchParams({
       assinar: sessionId,
+      assetId: asset.id,
       asset: asset.name,
       cat: asset.category || '',
       marca: marca || '',
@@ -656,6 +693,26 @@ const HandoverForm = ({
     const url = `${origin}${path}?${searchParams.toString()}`;
     setSignUrl(url);
 
+    // Persiste a sessão pendente no ativo para o técnico poder fechar a tela e continuar usando o sistema
+    const pendingPayload = {
+      sessionId,
+      termType,
+      recipName,
+      techName,
+      techSig,
+      observation,
+      signUrl: url,
+      createdAt: new Date().toISOString(),
+      status: 'pending'
+    };
+    onUpdateAsset({
+      ...asset,
+      specifications: {
+        ...asset.specifications,
+        pending_signature: pendingPayload
+      }
+    });
+
     QRCode.toDataURL(url, {
       width: 260,
       margin: 2,
@@ -669,8 +726,24 @@ const HandoverForm = ({
     setIsQrModalOpen(true);
   };
 
+  const handleCancelPendingLink = () => {
+    setSignSessionId('');
+    setSignUrl('');
+    setQrCodeDataUrl('');
+    setIsQrModalOpen(false);
+    if (asset.specifications?.pending_signature) {
+      const cleanedSpecs = { ...asset.specifications };
+      delete cleanedSpecs.pending_signature;
+      onUpdateAsset({
+        ...asset,
+        specifications: cleanedSpecs
+      });
+    }
+  };
+
+  // Escuta a assinatura em tempo real mesmo se o modal de QR Code for minimizado/fechado
   useEffect(() => {
-    if (!isQrModalOpen || !signSessionId) return;
+    if (!signSessionId) return;
 
     const channel = supabase.channel(`term_sign_${signSessionId}`);
     
@@ -688,7 +761,7 @@ const HandoverForm = ({
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [isQrModalOpen, signSessionId]);
+  }, [signSessionId]);
 
 
   const handleCreateTerm = () => {
@@ -742,6 +815,9 @@ const HandoverForm = ({
 
     const updatedPastTerms = [newTerm, ...currentPastTerms];
 
+    const cleanedSpecs = { ...asset.specifications, past_terms: JSON.stringify(updatedPastTerms) };
+    delete (cleanedSpecs as any).pending_signature;
+
     const updatedAsset: Asset = {
       ...asset,
       status: termType === 'entrega' ? 'Em Uso' : 'Armazenado',
@@ -750,14 +826,14 @@ const HandoverForm = ({
         initials: recipName.split(' ').map(n=>n[0]).join('').slice(0, 2).toUpperCase()
       } : { name: '', initials: '' },
       past_terms: updatedPastTerms,
-      specifications: {
-        ...asset.specifications,
-        past_terms: JSON.stringify(updatedPastTerms)
-      },
+      specifications: cleanedSpecs,
       history: [deliveryStep, ...asset.history]
     };
 
     onUpdateAsset(updatedAsset);
+    setSignSessionId('');
+    setSignUrl('');
+    setQrCodeDataUrl('');
 
     onAddActivity({
       type: "transfer",
@@ -970,6 +1046,54 @@ const HandoverForm = ({
           </div>
         </div>
 
+        {(signSessionId || pendingSig) && (
+          <div className={`mb-4 p-3 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+            recipSig || pendingSig?.status === 'signed'
+              ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              : 'bg-indigo-50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200'
+          }`}>
+            <div className="flex items-center gap-2">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${recipSig || pendingSig?.status === 'signed' ? 'bg-emerald-500' : 'bg-indigo-600 animate-pulse'}`} />
+              <span className="font-semibold">
+                {recipSig || pendingSig?.status === 'signed'
+                  ? 'Assinatura recebida pelo link! Clique em "Salvar e Assinar Termo" para concluir.'
+                  : `Link de assinatura ativo para ${pendingSig?.recipName || recipName} — você pode sair desta tela e voltar depois.`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {signUrl && !(recipSig || pendingSig?.status === 'signed') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsQrModalOpen(true)}
+                    className="px-2.5 py-1 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 rounded-lg font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition cursor-pointer"
+                  >
+                    Ver QR Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(signUrl);
+                      setIsCopied(true);
+                      setTimeout(() => setIsCopied(false), 2000);
+                    }}
+                    className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg font-bold hover:bg-indigo-700 transition cursor-pointer"
+                  >
+                    {isCopied ? 'Copiado!' : 'Copiar Link'}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleCancelPendingLink}
+                className="px-2.5 py-1 text-slate-500 hover:text-rose-600 rounded-lg font-bold transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex justify-between items-center pt-4 border-t border-slate-200 dark:border-slate-800">
           <button 
             type="button"
@@ -1036,7 +1160,7 @@ const HandoverForm = ({
               )}
             </div>
 
-            {/* Actions: Copiar Link & Abrir Teste */}
+            {/* Actions: Copiar Link, Abrir Teste & Continuar Depois */}
             <div className="flex gap-2 text-xs">
               <button
                 type="button"
@@ -1045,7 +1169,7 @@ const HandoverForm = ({
                   setIsCopied(true);
                   setTimeout(() => setIsCopied(false), 2000);
                 }}
-                className="flex-1 py-2 px-3 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl flex items-center justify-center gap-1.5 transition"
+                className="flex-1 py-2 px-3 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer"
               >
                 <Copy size={13} />
                 <span>{isCopied ? 'Link Copiado!' : 'Copiar Link'}</span>
@@ -1061,6 +1185,13 @@ const HandoverForm = ({
                 <span>Testar</span>
               </a>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsQrModalOpen(false)}
+              className="mt-2.5 w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl text-xs transition cursor-pointer"
+            >
+              Continuar em Segundo Plano (Fechar Janela)
+            </button>
           </div>
         </div>
       )}
