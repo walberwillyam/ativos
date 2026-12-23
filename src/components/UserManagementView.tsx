@@ -32,6 +32,7 @@ interface UserManagementViewProps {
 export default function UserManagementView({ units }: UserManagementViewProps) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
   const [selectedUnitFilter, setSelectedUnitFilter] = useState<string>('all');
@@ -192,30 +193,61 @@ export default function UserManagementView({ units }: UserManagementViewProps) {
 
   const fetchProfiles = async () => {
     setLoading(true);
+    setFetchError(null);
     try {
-      let { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData?.session?.user?.id) {
+        setCurrentUserId(sessionData.session.user.id);
+      }
 
-      if (error || !data || data.length === 0) {
+      let resultData: Profile[] | null = null;
+      let lastError: any = null;
+
+      // 1. Tenta buscar via RPC SECURITY DEFINER (imune a políticas RLS antigas/recursivas)
+      try {
+        const { data: rpcData, error: rpcErr } = await supabase.rpc('admin_list_profiles');
+        if (!rpcErr && Array.isArray(rpcData) && rpcData.length > 0) {
+          resultData = rpcData as Profile[];
+        }
+      } catch (e) {}
+
+      // 2. Consulta direta na tabela profiles com cliente autenticado
+      if (!resultData) {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .order('created_at', { ascending: false });
+
+        if (error) {
+          lastError = error;
+        } else if (data && data.length > 0) {
+          resultData = data as Profile[];
+        }
+      }
+
+      // 3. Fallback anônimo caso RLS permita leitura pública
+      if (!resultData) {
         const { data: anonData } = await supabaseAnon
           .from('profiles')
           .select('*')
           .order('created_at', { ascending: false });
         if (anonData && anonData.length > 0) {
-          data = anonData;
-          error = null;
+          resultData = anonData as Profile[];
+          lastError = null;
         }
       }
 
-      if (error) throw error;
-      if (data) {
-        setProfiles(data as Profile[]);
+      if (lastError && !resultData) {
+        throw lastError;
+      }
+
+      setProfiles(resultData || []);
+      if ((!resultData || resultData.length === 0) && !sessionData?.session) {
+        setFetchError('Sua sessão de login expirou ou não está autenticada. Clique em "Sair" no menu lateral e entre novamente.');
       }
     } catch (err: any) {
       console.error('Erro ao buscar perfis:', err);
-      setMessage({ text: 'Falha ao carregar perfis de usuários.', type: 'error' });
+      setFetchError(err?.message || 'Falha ao carregar perfis de usuários.');
     } finally {
       setLoading(false);
     }
@@ -377,6 +409,26 @@ export default function UserManagementView({ units }: UserManagementViewProps) {
           + Novo Colaborador
         </button>
       </header>
+
+      {/* Banner de diagnóstico se houver erro ou falha ao carregar */}
+      {fetchError && (
+        <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-2xl p-4 flex items-center justify-between gap-4 text-xs text-rose-800 dark:text-rose-200">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle size={18} className="text-rose-600 shrink-0" />
+            <div>
+              <p className="font-bold">Erro ao carregar usuários do banco</p>
+              <p className="mt-0.5">{fetchError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={fetchProfiles}
+            className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shrink-0 cursor-pointer"
+          >
+            Tentar Novamente
+          </button>
+        </div>
+      )}
 
       {/* Control panel containing Search, Filter options */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-sm flex flex-col md:flex-row gap-4 items-center justify-between">

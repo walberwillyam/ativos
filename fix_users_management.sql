@@ -5,27 +5,33 @@
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- 1. Políticas RLS da tabela public.profiles
+-- 1. Remove TODAS as políticas antigas de public.profiles (evita conflitos ou recursão infinita)
+DO $$
+DECLARE
+  pol RECORD;
+BEGIN
+  FOR pol IN SELECT policyname FROM pg_policies WHERE schemaname = 'public' AND tablename = 'profiles'
+  LOOP
+    EXECUTE format('DROP POLICY IF EXISTS %I ON public.profiles', pol.policyname);
+  END LOOP;
+END $$;
+
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS "Allow authenticated read all profiles" ON public.profiles;
 CREATE POLICY "Allow authenticated read all profiles" ON public.profiles
   FOR SELECT TO authenticated
   USING (true);
 
-DROP POLICY IF EXISTS "Allow users update own profile" ON public.profiles;
 CREATE POLICY "Allow users update own profile" ON public.profiles
   FOR UPDATE TO authenticated
   USING (id = auth.uid())
   WITH CHECK (id = auth.uid());
 
-DROP POLICY IF EXISTS "Admins can update any profile" ON public.profiles;
 CREATE POLICY "Admins can update any profile" ON public.profiles
   FOR UPDATE TO authenticated
   USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'))
   WITH CHECK (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'));
 
-DROP POLICY IF EXISTS "Admins can insert profiles" ON public.profiles;
 CREATE POLICY "Admins can insert profiles" ON public.profiles
   FOR INSERT TO authenticated
   WITH CHECK (
@@ -33,7 +39,6 @@ CREATE POLICY "Admins can insert profiles" ON public.profiles
     OR EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin')
   );
 
-DROP POLICY IF EXISTS "Admins can delete profiles" ON public.profiles;
 CREATE POLICY "Admins can delete profiles" ON public.profiles
   FOR DELETE TO authenticated
   USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'));
@@ -171,3 +176,15 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.delete_user_by_admin(UUID) TO authenticated;
+
+-- 6. RPC para listar todos os perfis sem risco de bloqueio por RLS
+CREATE OR REPLACE FUNCTION public.admin_list_profiles()
+RETURNS SETOF public.profiles
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT * FROM public.profiles ORDER BY created_at DESC;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.admin_list_profiles() TO authenticated;
