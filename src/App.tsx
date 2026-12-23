@@ -1595,6 +1595,7 @@ export default function App() {
       localStorage.removeItem('ativos_cached_activities');
       localStorage.removeItem('ativos_cached_userProfile');
       localStorage.removeItem('ativos_cached_licenses');
+      localStorage.removeItem('ativos_cached_profiles');
     } catch (e) {}
     setSession(null);
     setUserProfile(null);

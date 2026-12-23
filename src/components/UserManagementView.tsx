@@ -30,8 +30,15 @@ interface UserManagementViewProps {
 }
 
 export default function UserManagementView({ units }: UserManagementViewProps) {
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [profiles, setProfiles] = useState<Profile[]>(() => {
+    try {
+      const cached = localStorage.getItem('ativos_cached_profiles');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [loading, setLoading] = useState(() => profiles.length === 0);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
@@ -242,12 +249,20 @@ export default function UserManagementView({ units }: UserManagementViewProps) {
       }
 
       setProfiles(resultData || []);
+      if (resultData && resultData.length > 0) {
+        try { localStorage.setItem('ativos_cached_profiles', JSON.stringify(resultData)); } catch {}
+      }
       if ((!resultData || resultData.length === 0) && !sessionData?.session) {
         setFetchError('Sua sessão de login expirou ou não está autenticada. Clique em "Sair" no menu lateral e entre novamente.');
       }
     } catch (err: any) {
       console.error('Erro ao buscar perfis:', err);
-      setFetchError(err?.message || 'Falha ao carregar perfis de usuários.');
+      const rawMsg = err?.message || 'Falha ao carregar perfis de usuários.';
+      if (rawMsg.includes('Failed to fetch')) {
+        setFetchError('Não foi possível conectar ao servidor Supabase (Failed to fetch). Verifique sua conexão/VPN ou clique em "Sair" e entre novamente.');
+      } else {
+        setFetchError(rawMsg);
+      }
     } finally {
       setLoading(false);
     }
