@@ -127,6 +127,16 @@ export default function App() {
 
       const metaSignature = user.user_metadata?.tech_signature;
       const metaAvatar = user.user_metadata?.avatar_url || localStorage.getItem('user_avatar_' + user.id);
+
+      // Auto-limpeza de JWT gigante: se tech_signature base64 estiver no user_metadata, migra para profiles e remove do JWT
+      if (metaSignature && typeof metaSignature === 'string') {
+        try {
+          await supabase.from('profiles').update({ signature: metaSignature } as any).eq('id', user.id);
+          await supabase.auth.updateUser({ data: { tech_signature: null } });
+          await supabase.auth.refreshSession();
+        } catch (e) {}
+      }
+
       let profileToSet: any = null;
 
       // Determina papel (garante papel de admin para o gestor Walber caso não venha do banco)

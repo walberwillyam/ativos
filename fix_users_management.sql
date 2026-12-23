@@ -5,6 +5,24 @@
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+-- 0. Garante colunas extras em public.profiles e limpa imagens base64 do JWT (raw_user_meta_data)
+-- Imagens base64 dentro de user_metadata inflam o token JWT (>8KB) e causam "Failed to fetch" nas requisições autenticadas
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS signature TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+
+UPDATE public.profiles p
+SET signature = COALESCE(p.signature, u.raw_user_meta_data->>'tech_signature')
+FROM auth.users u
+WHERE p.id = u.id AND u.raw_user_meta_data ? 'tech_signature';
+
+UPDATE auth.users
+SET raw_user_meta_data = raw_user_meta_data - 'tech_signature'
+WHERE raw_user_meta_data ? 'tech_signature';
+
+UPDATE auth.users
+SET raw_user_meta_data = raw_user_meta_data - 'avatar_url'
+WHERE (raw_user_meta_data->>'avatar_url') LIKE 'data:image%';
+
 -- 1. Remove TODAS as políticas antigas de public.profiles (evita conflitos ou recursão infinita)
 DO $$
 DECLARE

@@ -480,21 +480,21 @@ const HandoverForm = ({
     if (!sig) return;
     try {
       setIsSavingCloudSig(true);
-      // 1. Atualiza user_metadata no Supabase Auth (sincroniza instantaneamente entre celular e PC)
-      const { error: authError } = await supabase.auth.updateUser({
-        data: { tech_signature: sig }
-      });
-      if (authError) {
-        console.warn("Could not save signature to user_metadata:", authError);
-      }
 
-      // 2. Tenta atualizar a coluna signature da tabela profiles caso ela exista
+      // 1. Salva a assinatura na tabela public.profiles (NUNCA em user_metadata, para não estourar o limite do JWT)
       if (userProfile?.id) {
         try {
           await supabase.from('profiles').update({ signature: sig } as any).eq('id', userProfile.id);
         } catch (tableErr) {
-          // Ignora caso a coluna signature ainda não tenha sido criada no banco
+          console.warn("Aviso ao salvar assinatura em profiles:", tableErr);
         }
+      }
+
+      // 2. Se o usuário ainda tinha tech_signature antiga no user_metadata, limpa para manter o JWT leve
+      if (userProfile?.user_metadata?.tech_signature) {
+        try {
+          await supabase.auth.updateUser({ data: { tech_signature: null } });
+        } catch {}
       }
     } catch (e) {
       console.warn("Erro ao sincronizar assinatura com a nuvem:", e);
