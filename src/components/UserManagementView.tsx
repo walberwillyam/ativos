@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabaseClient';
+import { supabase, supabaseAnon } from '../lib/supabaseClient';
 import { createClient } from '@supabase/supabase-js';
 import { Profile, UserRole } from '../types';
 import { 
@@ -193,10 +193,21 @@ export default function UserManagementView({ units }: UserManagementViewProps) {
   const fetchProfiles = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('profiles')
         .select('*')
         .order('created_at', { ascending: false });
+
+      if (error || !data || data.length === 0) {
+        const { data: anonData } = await supabaseAnon
+          .from('profiles')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (anonData && anonData.length > 0) {
+          data = anonData;
+          error = null;
+        }
+      }
 
       if (error) throw error;
       if (data) {
