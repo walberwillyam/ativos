@@ -880,6 +880,7 @@ export default function App() {
         <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">${a.patrimonio || '-'}</td>
         <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400 font-medium">${a.category || '-'}</td>
         <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">${a.model || '-'}</td>
+        <td class="px-4 py-3 text-xs font-mono text-slate-600 dark:text-slate-400">${a.specifications?.IMEI || '-'}</td>
         <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">${a.unit || '-'}</td>
         <td class="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">${a.responsible?.name || '-'}</td>
         <td class="px-4 py-3 text-xs">
@@ -1357,6 +1358,7 @@ export default function App() {
               <th class="px-4 py-3">Patrimônio</th>
               <th class="px-4 py-3">Categoria</th>
               <th class="px-4 py-3">Modelo</th>
+              <th class="px-4 py-3">IMEI</th>
               <th class="px-4 py-3">Filial</th>
               <th class="px-4 py-3">Responsável</th>
               <th class="px-4 py-3">Status</th>
